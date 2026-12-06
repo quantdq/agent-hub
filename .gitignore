@@ -1,0 +1,25 @@
+# Runtime Databases & Ledgers (Prevent leaking bootstrap tokens)
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Environment & Secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Python Cache
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
