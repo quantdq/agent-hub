@@ -57,7 +57,7 @@ Instead of showing "two agents writing a Snake game," validate Agent-Hub with th
 
 ```bash
 # 1. Clone the minimal reference implementation
-git clone https://github.com/your-org/agent-hub.git
+git clone https://github.com/quantdq/agent-hub.git
 cd agent-hub
 
 # 2. Verify all 3 governance scenarios out of the box
@@ -125,7 +125,7 @@ Agent-Hub **明确不追求**：
 
 ```bash
 # 1. 克隆最小参考实现仓库
-git clone https://github.com/your-org/agent-hub.git
+git clone https://github.com/quantdq/agent-hub.git
 cd agent-hub
 
 # 2. 一键验证三大组织治理场景（无需任何第三方依赖）
