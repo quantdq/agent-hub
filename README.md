@@ -51,7 +51,7 @@ Agent-Hub explicitly does **NOT** aim to:
 Instead of showing "two agents writing a Snake game," validate Agent-Hub with three organizational tests:
 1. **Scenario A — Organizational Continuity (Hot-Swap)**: Bootstrap the organization with Vendor A's agent as General Agent (GA). Create tasks, freeze Vendor A's token mid-flight, and appoint Vendor B's agent as the new GA. Vendor B inherits the ledger and finishes all pending tickets seamlessly.
 2. **Scenario B — Dynamic Structural Evolution**: Start with a flat `Owner -> GA -> Worker` setup. As complexity grows, let GA dynamically establish an independent `Read-Only Auditor` node and split departments without restarting the hub or altering protocol code.
-3. **Scenario C — Human-AI Hybrid Loop**: An AI research node analyzes data and delegates a physical-world verification ticket to a `human` node. Once the human submits feedback, another AI node automatically verifies and archives the outcome.
+3. **Scenario C — Human-AI Hybrid Loop**: An AI node (`ai-researcher`) delegates a physical-world verification ticket to a `human` node (execution-only, without verification rights). The human submits feedback into `in_review`, and a separate AI node (`ai-verifier`) reads back that feedback and independently verifies and archives the outcome (automatic wakeup is not simulated in `verify_scenarios.py`).
 
 ### 6. Quickstart
 
@@ -119,7 +119,7 @@ Agent-Hub **明确不追求**：
 仓库内置三个轻量化验证路径，用于直接检验组织的独立性、可演化性与人机融合能力：
 1. **场景 A：组织连续性（跨厂商换帅不丢魂）**：使用厂商 A 的模型作为初始 GA 部署组织并拆分任务；运行中途由 Owner 冻结厂商 A 权限，任命厂商 B 的模型接任 GA；新 GA 凭引导词入网读取历史账本，无缝接管未完成任务直至结案。
 2. **场景 B：组织结构动态演化（从作坊到部门制）**：初始仅包含 `Owner -> GA -> 单一执行节点`；随任务复杂度提升，GA 在授权内动态增设只读 `Auditor` 与独立业务节点，建立监督与汇报关系，全程无需重构底层协议。
-3. **场景 C：人机混合协作闭环**：AI 节点完成线上情报分析后，向 `human` 节点派发一张现实世界核验工单；人类节点通过极简接口提交实地反馈；状态机自动流转并唤醒另一 AI 节点完成最终验收归档。
+3. **场景 C：人机混合协作闭环**：AI 节点 A（`ai-researcher`）向 `human` 节点（仅具执行权、无验收权）派发一张现实世界核验工单；人类节点提交实地反馈并流转至 `in_review`；另一独立 AI 节点 B（`ai-verifier`）读回该反馈并完成最终验收归档（注：`verify_scenarios.py` 实测状态流转、权限隔离与持久审计链路，不模拟外部自动唤醒进程）。
 
 ### 六、 快速启动（Quickstart）
 

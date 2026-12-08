@@ -115,29 +115,107 @@ def run_verification():
         print("[PASS] Read-only auditor blocked from mutating execution state (HTTP 403).")
 
         print("\n=== SCENARIO C: Human-AI Hybrid Collaboration Loop ===")
+        code, ai_a = api_call(base_url, "POST", "/api/nodes", ga_b_token, {
+            "node_id": "ai-researcher",
+            "name": "Research-AI-A",
+            "node_type": "cli_agent",
+            "role_title": "AI Task Dispatcher",
+            "rights": ["execute"],
+        })
+        assert code == 201
+        ai_a_token = ai_a["access_token"]
+
         code, hum = api_call(base_url, "POST", "/api/nodes", ga_b_token, {
             "node_id": "human-ops-lead",
             "name": "Alice (Operations Lead)",
             "node_type": "human",
-            "role_title": "Commercial & Offline Verifier",
-            "rights": ["execute", "verify"],
+            "role_title": "Offline Task Executor",
+            "rights": ["execute"],
         })
+        assert code == 201
         hum_token = hum["access_token"]
 
-        api_call(base_url, "POST", "/api/tickets", ga_b_token, {
+        code, ai_b = api_call(base_url, "POST", "/api/nodes", ga_b_token, {
+            "node_id": "ai-verifier",
+            "name": "Verifier-AI-B",
+            "node_type": "cloud_agent",
+            "role_title": "Independent AI Verifier",
+            "rights": ["verify"],
+        })
+        assert code == 201
+        ai_b_token = ai_b["access_token"]
+
+        code, _ = api_call(base_url, "POST", "/api/tickets", ai_a_token, {
             "ticket_id": "HUM-001",
             "title": "Verify offline vendor contract signature",
             "priority": "P1",
             "assignee": "human-ops-lead",
         })
-        api_call(base_url, "POST", "/api/tickets/HUM-001/claim", hum_token, {})
+        assert code == 201
+        print("[PASS] AI A (ai-researcher) dispatched HUM-001 to human-ops-lead.")
+
+        code, _ = api_call(base_url, "POST", "/api/tickets/HUM-001/claim", hum_token, {})
+        assert code == 200
+
         code, _ = api_call(base_url, "POST", "/api/tickets/HUM-001/transition", hum_token, {
             "status": "done",
-            "outcome_summary": "Physical contract verified and stamped on-site.",
+            "outcome_summary": "Attempting self-close without verify right",
+        })
+        assert code == 403
+        print("[PASS] Execution-only human blocked from self-closing HUM-001 (HTTP 403).")
+
+        human_feedback = "Physical contract verified and stamped on-site."
+        code, _ = api_call(base_url, "POST", "/api/tickets/HUM-001/transition", hum_token, {
+            "status": "in_review",
+            "outcome_summary": human_feedback,
             "outcome_metric": "Signed PDF archived",
+            "assignee": "ai-verifier",
         })
         assert code == 200
-        print("[PASS] Human node executed real-world task and closed the hybrid loop.")
+        print("[PASS] Human submitted explicit feedback and handed off to ai-verifier (in_review).")
+
+        code, review_queue = api_call(base_url, "GET", "/api/tickets?status=in_review", ai_b_token)
+        assert code == 200
+        hum_in_review = next((t for t in review_queue["tickets"] if t["ticket_id"] == "HUM-001"), None)
+        assert hum_in_review is not None
+        assert hum_in_review["assignee"] == "ai-verifier"
+        assert hum_in_review["outcome_summary"] == human_feedback
+
+        code, _ = api_call(base_url, "POST", "/api/tickets/HUM-001/transition", ai_b_token, {
+            "status": "done",
+            "outcome_summary": f"AI B verified feedback: {hum_in_review['outcome_summary']}",
+            "outcome_metric": "Signed PDF archived (AI verified)",
+        })
+        assert code == 200
+        print("[PASS] AI B (ai-verifier) read back feedback and closed HUM-001.")
+
+        code, overview = api_call(base_url, "GET", "/api/governance/overview", ai_b_token)
+        assert code == 200
+        persisted_ticket = next((t for t in overview["tickets"] if t["ticket_id"] == "HUM-001"), None)
+        assert persisted_ticket is not None
+        assert persisted_ticket["status"] == "done"
+        assert persisted_ticket["created_by"] == "ai-researcher"
+        assert persisted_ticket["verifier"] == "ai-verifier"
+
+        hum_logs = sorted([l for l in overview["logs"] if l["target_id"] == "HUM-001"], key=lambda l: l["id"])
+        create_log = next(l for l in hum_logs if l["action"] == "TICKET_CREATED")
+        claim_log = next(l for l in hum_logs if l["action"] == "TICKET_CLAIMED")
+        transitions = [l for l in hum_logs if l["action"] == "TICKET_TRANSITION"]
+        feedback_log = next(l for l in transitions if l["details"].startswith("-> in_review"))
+        done_logs = [l for l in transitions if l["details"].startswith("-> done")]
+        assert len(done_logs) == 1
+        verify_log = done_logs[0]
+
+        assert create_log["actor_id"] == "ai-researcher"
+        assert claim_log["actor_id"] == "human-ops-lead"
+        assert feedback_log["actor_id"] == "human-ops-lead"
+        assert human_feedback in feedback_log["details"]
+        assert verify_log["actor_id"] == "ai-verifier"
+        assert len({create_log["actor_id"], feedback_log["actor_id"], verify_log["actor_id"]}) == 3
+        assert create_log["id"] < claim_log["id"] < feedback_log["id"] < verify_log["id"]
+        assert create_log["timestamp"] <= claim_log["timestamp"] <= feedback_log["timestamp"] <= verify_log["timestamp"]
+        assert transitions[-1]["id"] == verify_log["id"]
+        print("[PASS] Persisted ledger verified: 3 distinct actors, feedback before verification, done last.")
         print("\nALL GOVERNANCE VERIFICATION SCENARIOS PASSED SUCCESSFULLY!")
 
     finally:
