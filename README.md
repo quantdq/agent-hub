@@ -78,8 +78,9 @@ python3 verify_scenarios.py
 # 3. Start the lightweight state bus (Local or Cloud, zero external dependencies)
 python3 hub_server.py --port 8080 --db ./org_ledger.db
 
-# 4. Open the Governance Topology Dashboard in your browser:
-# http://127.0.0.1:8080/governance
+# 4. Open the Governance Topology Dashboard or Admin Console in your browser:
+# Read-only topology : http://127.0.0.1:8080/governance
+# Interactive admin  : http://127.0.0.1:8080/admin (paste Owner token; kept in memory only)
 # Copy `prompts/01_ga_bootstrap.md` into your preferred native CLI (Claude / Codex / Gemini)
 # to initialize your organization and issue scoped tokens for other members.
 ```
@@ -158,8 +159,9 @@ python3 verify_scenarios.py
 # 3. 启动极简状态总线（支持本地单机或云端部署）
 python3 hub_server.py --port 8080 --db ./org_ledger.db
 
-# 4. 浏览器打开只读治理看板，并唤醒第一位总协调（GA Bootstrap）：
-# 访问 http://127.0.0.1:8080/governance
+# 4. 浏览器打开治理看板或交互管理台，并唤醒第一位总协调（GA Bootstrap）：
+# 只读治理拓扑：http://127.0.0.1:8080/governance
+# 交互管理后台：http://127.0.0.1:8080/admin（粘贴 Owner Token 登录，仅驻留内存，不落 URL/localStorage）
 # 将 `prompts/01_ga_bootstrap.md` 复制粘贴进任意原生 CLI（Claude / Codex / Gemini），
 # 由其自动完成组织初始化、红线配置与首批成员 Token 签发。
 ```

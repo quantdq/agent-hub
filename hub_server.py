@@ -239,7 +239,10 @@ GOVERNANCE_HTML = """<!DOCTYPE html>
       <h1>AGENT-HUB // ORGANIZATIONAL GOVERNANCE</h1>
       <div class="subtitle">Model-Independent Governance Protocol for Persistent AI Organizations</div>
     </div>
-    <button onclick="loadState()" style="background:var(--accent);color:#0f172a;border:none;padding:8px 14px;border-radius:6px;font-weight:600;cursor:pointer;">Refresh State</button>
+    <div style="display:flex;gap:10px;align-items:center;">
+      <a href="/admin" style="color:var(--accent);text-decoration:none;font-size:0.9rem;font-weight:600;border:1px solid var(--border);padding:7px 12px;border-radius:6px;">Manage (/admin)</a>
+      <button onclick="loadState()" style="background:var(--accent);color:#0f172a;border:none;padding:8px 14px;border-radius:6px;font-weight:600;cursor:pointer;">Refresh State</button>
+    </div>
   </header>
   <div class="grid">
     <div class="card"><h2>Active & Standby Nodes</h2><div id="nodes"></div></div>
@@ -368,6 +371,447 @@ GOVERNANCE_HTML = """<!DOCTYPE html>
 """
 
 
+ADMIN_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agent-Hub | Admin Console</title>
+  <style>
+    :root { --bg: #0f172a; --card: #1e293b; --border: #334155; --text: #f8fafc; --muted: #94a3b8; --accent: #38bdf8; --green: #22c55e; --amber: #f59e0b; --red: #ef4444; }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 24px; }
+    header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; border-bottom: 1px solid var(--border); padding-bottom: 16px; margin-bottom: 20px; }
+    h1 { margin: 0; font-size: 1.35rem; letter-spacing: 0.4px; }
+    h2 { margin: 0 0 12px 0; font-size: 0.95rem; color: var(--accent); text-transform: uppercase; letter-spacing: 0.6px; }
+    .subtitle { color: var(--muted); font-size: 0.85rem; margin-top: 4px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; margin-bottom: 20px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 18px; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+    input, select, textarea { background: #0f172a; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 7px 10px; font-size: 0.85rem; }
+    textarea { width: 100%; min-height: 64px; resize: vertical; }
+    button { background: var(--accent); color: #0f172a; border: none; padding: 7px 12px; border-radius: 6px; font-size: 0.82rem; font-weight: 600; cursor: pointer; }
+    button.sec { background: #334155; color: var(--text); }
+    button.ok { background: rgba(34,197,94,0.22); color: var(--green); border: 1px solid rgba(34,197,94,0.4); }
+    button.warn { background: rgba(245,158,11,0.2); color: var(--amber); border: 1px solid rgba(245,158,11,0.4); }
+    button.danger { background: rgba(239,68,68,0.2); color: var(--red); border: 1px solid rgba(239,68,68,0.4); }
+    a.nav { color: var(--accent); text-decoration: none; font-size: 0.88rem; border: 1px solid var(--border); padding: 7px 12px; border-radius: 6px; }
+    .msg { padding: 10px 12px; border-radius: 8px; font-size: 0.85rem; margin-bottom: 16px; border: 1px solid var(--border); background: #0f172a; white-space: pre-wrap; word-break: break-all; }
+    .msg.err { border-color: rgba(239,68,68,0.6); color: #fca5a5; }
+    .msg.ok { border-color: rgba(34,197,94,0.6); color: #86efac; }
+    .badge { padding: 2px 8px; border-radius: 999px; font-size: 0.72rem; font-weight: 600; text-transform: uppercase; }
+    .active { background: rgba(34,197,94,0.2); color: var(--green); }
+    .frozen, .retired { background: rgba(239,68,68,0.2); color: var(--red); }
+    .standby { background: rgba(245,158,11,0.2); color: var(--amber); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+    th, td { text-align: left; padding: 9px 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; }
+    .rights label { font-size: 0.8rem; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; margin-right: 10px; }
+    .log-line { font-family: monospace; font-size: 0.78rem; padding: 5px 0; border-bottom: 1px dashed var(--border); color: #cbd5e1; }
+    .token-box { background: #0f172a; border: 1px solid var(--amber); padding: 10px; border-radius: 8px; margin-top: 10px; font-family: monospace; font-size: 0.82rem; word-break: break-all; }
+    .hidden { display: none; }
+    .muted { color: var(--muted); font-size: 0.82rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>AGENT-HUB // ADMIN CONSOLE</h1>
+      <div class="subtitle">Manage nodes, governance edges, tickets &amp; accountability via authenticated API calls</div>
+    </div>
+    <div class="row" style="margin:0;">
+      <a class="nav" href="/governance">Read-Only Topology (/governance)</a>
+      <button class="sec" id="refreshBtn" type="button">Refresh</button>
+    </div>
+  </header>
+
+  <section class="card">
+    <h2>1. Session Authentication</h2>
+    <div class="row">
+      <input id="tokenInput" type="password" placeholder="Paste Owner / Admin Bearer token (kept in memory only)" style="flex:1;min-width:240px;" autocomplete="off" />
+      <button id="connectBtn" type="button">Connect</button>
+      <button class="sec hidden" id="disconnectBtn" type="button">Disconnect</button>
+    </div>
+    <div id="sessionInfo" class="muted">Not connected. Token is never stored in URLs, localStorage, or server logs.</div>
+  </section>
+
+  <div id="notice" class="msg hidden"></div>
+
+  <div class="grid">
+    <section class="card">
+      <h2>2. Appoint Node</h2>
+      <form id="nodeForm">
+        <div class="row">
+          <input id="nId" placeholder="node_id (e.g. coder-1)" required />
+          <input id="nName" placeholder="Display name" required />
+        </div>
+        <div class="row">
+          <select id="nType">
+            <option value="cli_agent">cli_agent</option>
+            <option value="cloud_agent">cloud_agent</option>
+            <option value="human">human</option>
+            <option value="script">script</option>
+          </select>
+          <input id="nRole" placeholder="Role title" value="Member" style="flex:1;" />
+        </div>
+        <div class="row rights" id="nRights">
+          <label><input type="checkbox" value="execute" checked />execute</label>
+          <label><input type="checkbox" value="decide" />decide</label>
+          <label><input type="checkbox" value="supervise" />supervise</label>
+          <label><input type="checkbox" value="verify" />verify</label>
+          <label><input type="checkbox" value="appoint" />appoint</label>
+        </div>
+        <button type="submit">Create Node &amp; Issue Token</button>
+      </form>
+      <div id="issuedToken" class="token-box hidden"></div>
+    </section>
+
+    <section class="card">
+      <h2>3. Add Governance Relation</h2>
+      <form id="relForm">
+        <div class="row">
+          <select id="rSrc" required style="flex:1;"></select>
+          <select id="rType">
+            <option value="reports_to">reports_to</option>
+            <option value="manages">manages</option>
+            <option value="audits">audits</option>
+            <option value="delegates">delegates</option>
+            <option value="escalates_to">escalates_to</option>
+          </select>
+          <select id="rTgt" required style="flex:1;"></select>
+        </div>
+        <button type="submit">Add Relation</button>
+      </form>
+      <div id="relList" style="margin-top:12px;"></div>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>4. Nodes Directory</h2>
+    <table>
+      <thead><tr><th>Node ID</th><th>Name</th><th>Type / Role</th><th>Rights</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody id="nodesBody"></tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>5. Create Ticket</h2>
+    <form id="ticketForm">
+      <div class="row">
+        <input id="tTitle" placeholder="Ticket title" required style="flex:2;min-width:200px;" />
+        <select id="tPrio">
+          <option value="P2">P2</option>
+          <option value="P1">P1</option>
+          <option value="P0">P0</option>
+        </select>
+        <select id="tType">
+          <option value="task">task</option>
+          <option value="audit">audit</option>
+          <option value="escalation">escalation</option>
+        </select>
+        <select id="tAssignee"><option value="">(Unassigned)</option></select>
+      </div>
+      <div class="row">
+        <textarea id="tDesc" placeholder="Description / acceptance criteria"></textarea>
+      </div>
+      <button type="submit">Create Ticket</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <div class="row" style="justify-content:space-between;">
+      <h2 style="margin:0;">6. Tickets &amp; Quick Actions</h2>
+      <select id="statusFilter">
+        <option value="">All statuses</option>
+        <option value="open">open</option>
+        <option value="claimed">claimed</option>
+        <option value="in_review">in_review</option>
+        <option value="escalated">escalated</option>
+        <option value="done">done</option>
+        <option value="cancelled">cancelled</option>
+      </select>
+    </div>
+    <table>
+      <thead><tr><th>ID</th><th>Prio</th><th>Title</th><th>Status</th><th>Assignee</th><th>Outcome</th><th>Actions</th></tr></thead>
+      <tbody id="ticketsBody"></tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>7. Audit Trail</h2>
+    <div id="logsBody"></div>
+  </section>
+
+  <script>
+    const ALLOWED_NODE_STATUS = new Set(['active', 'standby', 'frozen', 'retired']);
+    let currentToken = '';
+    let currentActor = null;
+
+    function el(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined && text !== null) node.textContent = String(text);
+      return node;
+    }
+
+    function showNotice(text, isErr) {
+      const box = document.getElementById('notice');
+      box.textContent = String(text || '');
+      box.className = 'msg ' + (isErr ? 'err' : 'ok');
+    }
+
+    function authHeaders() {
+      const h = { 'Content-Type': 'application/json' };
+      if (currentToken) h['Authorization'] = 'Bearer ' + currentToken;
+      return h;
+    }
+
+    async function api(method, path, payload) {
+      const opts = { method, headers: authHeaders(), credentials: 'same-origin' };
+      if (payload !== undefined) opts.body = JSON.stringify(payload);
+      const res = await fetch(path, opts);
+      let data = {};
+      try { data = await res.json(); } catch (_) {}
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      return data;
+    }
+
+    function fillNodeSelects(nodes) {
+      for (const id of ['rSrc', 'rTgt', 'tAssignee']) {
+        const sel = document.getElementById(id);
+        const prev = sel.value;
+        sel.replaceChildren();
+        if (id === 'tAssignee') sel.appendChild(el('option', '', '(Unassigned)'));
+        if (id === 'tAssignee') sel.firstChild.value = '';
+        for (const n of nodes) {
+          if (n.status === 'retired') continue;
+          const opt = el('option', '', `${n.node_id} (${n.name})`);
+          opt.value = n.node_id;
+          sel.appendChild(opt);
+        }
+        if (prev) sel.value = prev;
+      }
+    }
+
+    function makeActionBtn(label, cls, onClick) {
+      const b = el('button', cls, label);
+      b.type = 'button';
+      b.style.marginRight = '4px';
+      b.style.marginBottom = '4px';
+      b.addEventListener('click', onClick);
+      return b;
+    }
+
+    async function refresh() {
+      try {
+        const filter = document.getElementById('statusFilter').value;
+        const [ov, tk] = await Promise.all([
+          api('GET', '/api/governance/overview'),
+          api('GET', filter ? '/api/tickets?status=' + encodeURIComponent(filter) : '/api/tickets'),
+        ]);
+        const nodes = ov.nodes || [];
+        fillNodeSelects(nodes);
+
+        const relList = document.getElementById('relList');
+        relList.replaceChildren();
+        for (const r of (ov.relations || [])) {
+          relList.appendChild(el('div', 'muted', `${r.source_node} —[${r.relation_type}]→ ${r.target_node}`));
+        }
+
+        const nBody = document.getElementById('nodesBody');
+        nBody.replaceChildren();
+        for (const n of nodes) {
+          const tr = document.createElement('tr');
+          tr.appendChild(el('td', '', n.node_id));
+          tr.appendChild(el('td', '', n.name));
+          tr.appendChild(el('td', '', `${n.node_type} / ${n.role_title}`));
+          let rights = [];
+          try { rights = JSON.parse(n.rights || '[]'); } catch (_) {}
+          tr.appendChild(el('td', '', rights.join(', ')));
+          const stTd = document.createElement('td');
+          const st = ALLOWED_NODE_STATUS.has(n.status) ? n.status : 'standby';
+          stTd.appendChild(el('span', `badge ${st}`, n.status));
+          tr.appendChild(stTd);
+
+          const actTd = document.createElement('td');
+          if (currentToken && n.node_id !== 'owner') {
+            for (const target of ['active', 'standby', 'frozen', 'retired']) {
+              if (target === n.status) continue;
+              const cls = target === 'active' ? 'ok' : (target === 'standby' ? 'warn' : 'danger');
+              actTd.appendChild(makeActionBtn(target, cls, async () => {
+                try {
+                  await api('POST', `/api/nodes/${encodeURIComponent(n.node_id)}/status`, { status: target });
+                  showNotice(`Updated ${n.node_id} -> ${target}`, false);
+                  await refresh();
+                } catch (err) { showNotice(err.message, true); }
+              }));
+            }
+          } else {
+            actTd.appendChild(el('span', 'muted', '-'));
+          }
+          tr.appendChild(actTd);
+          nBody.appendChild(tr);
+        }
+
+        const tBody = document.getElementById('ticketsBody');
+        tBody.replaceChildren();
+        for (const t of (tk.tickets || [])) {
+          const tr = document.createElement('tr');
+          const idTd = document.createElement('td');
+          idTd.appendChild(el('code', '', t.ticket_id));
+          tr.appendChild(idTd);
+          tr.appendChild(el('td', '', t.priority));
+          tr.appendChild(el('td', '', t.title));
+          tr.appendChild(el('td', '', t.status));
+          tr.appendChild(el('td', '', t.assignee || '-'));
+          tr.appendChild(el('td', '', t.outcome_summary || '-'));
+
+          const actTd = document.createElement('td');
+          if (currentToken) {
+            const doTrans = async (target, askNote) => {
+              let note = '';
+              if (askNote) {
+                note = window.prompt(`Outcome note for ${t.ticket_id} -> ${target}:`, '') || '';
+              }
+              try {
+                await api('POST', `/api/tickets/${encodeURIComponent(t.ticket_id)}/transition`, {
+                  status: target, outcome_summary: note,
+                });
+                showNotice(`${t.ticket_id} -> ${target}`, false);
+                await refresh();
+              } catch (err) { showNotice(err.message, true); }
+            };
+            if (t.status === 'open') {
+              actTd.appendChild(makeActionBtn('Claim', 'ok', async () => {
+                try {
+                  await api('POST', `/api/tickets/${encodeURIComponent(t.ticket_id)}/claim`, {});
+                  showNotice(`Claimed ${t.ticket_id}`, false);
+                  await refresh();
+                } catch (err) { showNotice(err.message, true); }
+              }));
+            }
+            if (['open', 'claimed'].includes(t.status)) {
+              actTd.appendChild(makeActionBtn('In Review', 'sec', () => doTrans('in_review', true)));
+            }
+            if (['open', 'claimed', 'in_review'].includes(t.status)) {
+              actTd.appendChild(makeActionBtn('Escalate', 'warn', () => doTrans('escalated', true)));
+              actTd.appendChild(makeActionBtn('Done', 'ok', () => doTrans('done', true)));
+              actTd.appendChild(makeActionBtn('Cancel', 'danger', () => doTrans('cancelled', true)));
+            }
+            if (['done', 'cancelled'].includes(t.status)) {
+              actTd.appendChild(makeActionBtn('Reopen', 'warn', () => doTrans('open', true)));
+            }
+          } else {
+            actTd.appendChild(el('span', 'muted', 'Connect token'));
+          }
+          tr.appendChild(actTd);
+          tBody.appendChild(tr);
+        }
+
+        const lBody = document.getElementById('logsBody');
+        lBody.replaceChildren();
+        for (const l of (ov.logs || [])) {
+          const line = el('div', 'log-line');
+          line.appendChild(document.createTextNode(`[${l.timestamp || ''}] `));
+          line.appendChild(el('strong', '', l.actor_id || ''));
+          line.appendChild(document.createTextNode(` :: ${l.action || ''} (${l.target_id || ''}) — ${l.details || ''}`));
+          lBody.appendChild(line);
+        }
+      } catch (err) {
+        showNotice('Load failed: ' + err.message, true);
+      }
+    }
+
+    document.getElementById('connectBtn').addEventListener('click', async () => {
+      const tok = document.getElementById('tokenInput').value.trim();
+      if (!tok) return showNotice('Please paste a valid Bearer token.', true);
+      currentToken = tok;
+      try {
+        currentActor = await api('GET', '/api/whoami');
+        document.getElementById('sessionInfo').textContent =
+          `Connected as ${currentActor.node_id} (${currentActor.name}) · rights: ${(currentActor.rights || []).join(', ')}`;
+        document.getElementById('tokenInput').value = '';
+        document.getElementById('disconnectBtn').classList.remove('hidden');
+        showNotice(`Authenticated as ${currentActor.node_id}`, false);
+        await refresh();
+      } catch (err) {
+        currentToken = '';
+        currentActor = null;
+        showNotice('Authentication failed: ' + err.message, true);
+      }
+    });
+
+    document.getElementById('disconnectBtn').addEventListener('click', () => {
+      currentToken = '';
+      currentActor = null;
+      document.getElementById('sessionInfo').textContent = 'Disconnected.';
+      document.getElementById('disconnectBtn').classList.add('hidden');
+      document.getElementById('issuedToken').classList.add('hidden');
+      refresh();
+    });
+
+    document.getElementById('refreshBtn').addEventListener('click', refresh);
+    document.getElementById('statusFilter').addEventListener('change', refresh);
+
+    document.getElementById('nodeForm').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const rights = [...document.querySelectorAll('#nRights input:checked')].map(i => i.value);
+      try {
+        const res = await api('POST', '/api/nodes', {
+          node_id: document.getElementById('nId').value.trim(),
+          name: document.getElementById('nName').value.trim(),
+          node_type: document.getElementById('nType').value,
+          role_title: document.getElementById('nRole').value.trim(),
+          rights,
+        });
+        const box = document.getElementById('issuedToken');
+        box.replaceChildren(
+          el('div', '', `Node '${res.node_id}' created. SAVE THIS TOKEN ONCE (shown only now):`),
+          el('div', '', res.access_token),
+        );
+        box.classList.remove('hidden');
+        showNotice(`Created node ${res.node_id}`, false);
+        ev.target.reset();
+        await refresh();
+      } catch (err) { showNotice(err.message, true); }
+    });
+
+    document.getElementById('relForm').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      try {
+        const res = await api('POST', '/api/relations', {
+          source_node: document.getElementById('rSrc').value,
+          relation_type: document.getElementById('rType').value,
+          target_node: document.getElementById('rTgt').value,
+        });
+        showNotice(`Added relation: ${res.source_node} -> ${res.target_node} (${res.relation_type})`, false);
+        await refresh();
+      } catch (err) { showNotice(err.message, true); }
+    });
+
+    document.getElementById('ticketForm').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      try {
+        const res = await api('POST', '/api/tickets', {
+          title: document.getElementById('tTitle').value.trim(),
+          priority: document.getElementById('tPrio').value,
+          ticket_type: document.getElementById('tType').value,
+          assignee: document.getElementById('tAssignee').value,
+          description: document.getElementById('tDesc').value.trim(),
+        });
+        showNotice(`Created ticket ${res.ticket_id}`, false);
+        ev.target.reset();
+        await refresh();
+      } catch (err) { showNotice(err.message, true); }
+    });
+
+    refresh();
+  </script>
+</body>
+</html>
+"""
+
+
 class AgentHubHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         print(f"[{utc_now()}] {self.address_string()} - {format % args}")
@@ -423,8 +867,9 @@ class AgentHubHandler(BaseHTTPRequestHandler):
                     self._send_json(401, {"error": "Unauthorized: valid active Bearer token required in strict mode"})
                     return
 
-            if path in ("/", "/governance"):
-                body = GOVERNANCE_HTML.encode("utf-8")
+            if path in ("/", "/governance", "/admin"):
+                page = ADMIN_HTML if path == "/admin" else GOVERNANCE_HTML
+                body = page.encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("X-Content-Type-Options", "nosniff")
@@ -433,6 +878,19 @@ class AgentHubHandler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
+                return
+
+            if path == "/api/whoami":
+                me = self._authenticate(conn)
+                if not me:
+                    self._send_json(401, {"error": "Unauthorized or inactive/frozen node token"})
+                    return
+                self._send_json(200, {
+                    "node_id": me["node_id"],
+                    "name": me["name"],
+                    "role_title": me["role_title"],
+                    "rights": me["rights_list"],
+                })
                 return
 
             if path == "/api/governance/overview":
@@ -715,7 +1173,8 @@ def main():
     owner_token = init_db()
     print("=" * 64)
     print("  AGENT-HUB GOVERNANCE BUS STARTED")
-    print(f"  Dashboard & API : http://{args.host}:{args.port}/governance")
+    print(f"  Topology UI     : http://{args.host}:{args.port}/governance")
+    print(f"  Admin Console   : http://{args.host}:{args.port}/admin")
     print(f"  Auth Mode       : {AUTH_MODE}")
     print(f"  Ledger Storage  : {os.path.abspath(DB_PATH)}")
     if AUTH_MODE == "local":

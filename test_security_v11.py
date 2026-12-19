@@ -61,21 +61,29 @@ def start_server(auth_mode: str):
 
 
 def run_tests():
-    # 1. Dashboard static XSS hardening check
-    html = hub_server.GOVERNANCE_HTML
-    assert "innerHTML" not in html, "GOVERNANCE_HTML must not use innerHTML"
-    assert "textContent" in html, "GOVERNANCE_HTML should render untrusted values via textContent"
-    print("[PASS] dashboard uses DOM textContent (no innerHTML interpolation)")
+    # 1. Dashboard & Admin Console static XSS hardening check
+    for name, html in (("GOVERNANCE_HTML", hub_server.GOVERNANCE_HTML), ("ADMIN_HTML", hub_server.ADMIN_HTML)):
+        assert "innerHTML" not in html, f"{name} must not use innerHTML"
+        assert "textContent" in html, f"{name} should render untrusted values via textContent"
+    assert "localStorage." not in hub_server.ADMIN_HTML and "sessionStorage." not in hub_server.ADMIN_HTML, "ADMIN_HTML must not persist tokens in Web Storage"
+    print("[PASS] governance & admin pages use DOM textContent (no innerHTML / localStorage)")
 
     # 2. Local mode + functional/security tests
     server, base, owner_tok, db_path = start_server("local")
     try:
-        # Local mode allows anonymous read of /governance and /api/governance/overview
+        # Local mode allows anonymous read of /governance, /admin and /api/governance/overview
         code, body = api_call(base, "GET", "/governance")
         assert code == 200 and "<html" in str(body).lower()
+        code, body = api_call(base, "GET", "/admin")
+        assert code == 200 and "ADMIN CONSOLE" in str(body)
         code, _ = api_call(base, "GET", "/api/governance/overview")
         assert code == 200
-        print("[PASS] local mode allows dashboard & overview reads")
+        # /api/whoami always requires a valid Bearer token
+        code, _ = api_call(base, "GET", "/api/whoami")
+        assert code == 401
+        code, me = api_call(base, "GET", "/api/whoami", owner_tok)
+        assert code == 200 and me["node_id"] == "owner" and "token_hash" not in me
+        print("[PASS] local mode allows dashboard/admin/overview reads & protects /api/whoami")
 
         # Create worker A, worker B, verifier V
         _, wa = api_call(base, "POST", "/api/nodes", owner_tok, {"node_id": "worker-a", "name": '<img src=x onerror="alert(1)">', "rights": ["execute"]})
@@ -144,7 +152,7 @@ def run_tests():
         code, body = api_call(base, "GET", "/health")
         assert code == 200 and body["auth_mode"] == "strict"
         # Sensitive GETs & dashboard require valid token in strict mode
-        for path in ("/", "/governance", "/api/governance/overview", "/api/tickets"):
+        for path in ("/", "/governance", "/admin", "/api/governance/overview", "/api/tickets", "/api/whoami"):
             code, _ = api_call(base, "GET", path)
             assert code == 401, f"strict mode must reject anonymous GET {path}, got {code}"
             code, _ = api_call(base, "GET", path, "bad-token")
