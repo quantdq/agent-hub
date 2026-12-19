@@ -38,9 +38,21 @@ Agent-Hub abstracts real-world organizational laws into a lightweight, model-ind
 - **L2 Protocol**: Model-agnostic primitives (`Register`, `Claim`, `Handover/Delegate`, `Audit`, `Verify/Close`, `Appoint/Freeze`) enforced via standardized Onboarding Prompts and scoped tokens.
 - **L3 Reference Implementation**: Minimalist state bus (HTTP / local file interface + SQLite), atomic ticket locking, zero-token patrol triggers, webhook hooks, and a read-only Governance Topology UI.
 
-### 4. Non-Goals
+### 4. Scope & Non-Goals
 
-Agent-Hub explicitly does **NOT** aim to:
+**Zero-Wrapper does not mean Zero-Governance.**
+
+- v0.x is a lightweight reference implementation of multi-Agent organizational governance and state protocol, **not** a distributed workflow/scheduling platform.
+- Agents decide how to execute and when collaboration is needed; Agent-Hub constrains identity, organizational authority, and trusted state transitions.
+- Built-in distributed scheduling, Leases, Heartbeats, retry queues, and tightly coupled agent wake-up runners are **out of scope** (handled by external Runner / Cron / Worker processes).
+- Single-instance deployment by default (in-process lock + SQLite); cross-process/cross-instance concurrency safety is not guaranteed.
+- **Auth & Deployment**:
+  - Default listener is `127.0.0.1:8080` with `--auth-mode local` (compatibility mode for trusted local evaluation — **not** a security boundary for untrusted nodes).
+  - Non-loopback bindings are refused unless `--allow-non-loopback` is explicitly passed; always terminate TLS (HTTPS) at a reverse proxy (e.g., Caddy/Nginx).
+  - For untrusted networks or external Workers, enable `--auth-mode strict` (or `AGENT_HUB_AUTH_MODE=strict`), which requires a valid active `Authorization: Bearer <token>` on all sensitive GET/POST endpoints and the governance dashboard (`/health` stays unauthenticated for probes). Never place tokens in URLs or public client scripts.
+  - Self-reported identity fields (`node_id`, `actor`, `actor_id`, `agent`, `from`) that disagree with the authenticated token are rejected (`403`).
+
+Agent-Hub also explicitly does **NOT** aim to:
 - Compete with native CLIs or agent frameworks in coding/reasoning capabilities.
 - Build a unified LLM inference gateway or custom Agent Runtime.
 - Enforce rigid industry workflows or universal employee KPI formulas.
@@ -105,9 +117,21 @@ Agent-Hub 将现实商业组织的运行规律抽象为一套轻量级治理协�
 * **L2 协议层（Protocol）**：与模型无关的六大通信原语（`注册入职`、`原子认领`、`移交派单`、`只读审计`、`验收结案`、`任免换帅`）及标准化入网提示词契约。
 * **L3 参考实现层（Implementation）**：极简状态总线（HTTP / 本地文件接口 + SQLite）、原子状态锁、零消耗巡检触发器、通用 Webhook 钩子及只读组织治理看板。
 
-### 四、 非目标声明（Non-Goals）
+### 四、 Scope & Non-Goals（范围与非目标）
 
-Agent-Hub **明确不追求**：
+**Zero-Wrapper 不代表 Zero-Governance。**
+
+* v0.x 是轻量、多 Agent 组织治理与状态协议的参考实现，而非完整分布式调度平台。
+* Agent 决定如何执行和何时产生协作需求；Hub 约束身份、组织权责及可信状态流转。
+* 不内置分布式调度、Lease、Heartbeat、重试队列或强绑定 Agent 的唤醒器；由外部 Runner/Cron/Worker 承担。
+* 当前默认单实例部署（进程内锁 + SQLite）；不承诺跨进程、跨实例并发安全。
+* **鉴权与安全部署**：
+  * 默认绑定 `127.0.0.1:8080`，默认 `--auth-mode local`（本地可信环境兼容模式，**不可**作为对不可信节点的安全边界）。
+  * 非回环监听必须显式传入 `--allow-non-loopback`；对外部署必须通过反向代理（如 Caddy/Nginx）启用 **HTTPS**。
+  * 面向不可信节点或外部 Worker 时，启用 `--auth-mode strict`（或环境变量 `AGENT_HUB_AUTH_MODE=strict`）：所有敏感 GET/POST 接口及治理看板统一要求有效的 `Authorization: Bearer <token>`（仅 `/health` 保持匿名探活）；切勿将 Token 放进 URL 或前端公开脚本。
+  * 请求体自报的身份字段（`node_id`/`actor`/`actor_id`/`agent`/`from`）若与认证 Token 对应的身份不一致，直接拒绝（`403`）。
+
+Agent-Hub 同样**明确不追求**：
 * 成为最强的 Multi-Agent 编程开发框架。
 * 替代原厂 CLI 或自建统一模型推理聚合平台。
 * 强制统一所有 Agent 的 Runtime 或上下文格式。

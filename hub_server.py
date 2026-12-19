@@ -6,10 +6,12 @@ L3 Minimal Reference Implementation (Zero-Dependency Python 3 + SQLite)
 
 import argparse
 import hashlib
+import hmac
 import json
 import os
 import secrets
 import sqlite3
+import sys
 import threading
 import urllib.request
 from datetime import datetime, timezone
@@ -19,10 +21,53 @@ from urllib.parse import parse_qs, urlparse
 DB_LOCK = threading.Lock()
 DB_PATH = "org_ledger.db"
 WEBHOOK_URL = os.environ.get("AGENT_HUB_WEBHOOK_URL", "")
+AUTH_MODE = os.environ.get("AGENT_HUB_AUTH_MODE", "local").strip().lower()  # "local" | "strict"
 
 # Valid permissions: decide, execute, supervise, verify, appoint
 ALL_RIGHTS = {"decide", "execute", "supervise", "verify", "appoint"}
 VALID_TICKET_STATES = {"open", "claimed", "in_review", "escalated", "done", "cancelled"}
+TERMINAL_TICKET_STATES = {"done", "cancelled"}
+ALLOWED_TRANSITIONS = {
+    "open": {"claimed", "in_review", "escalated", "cancelled"},
+    "claimed": {"open", "in_review", "escalated", "done", "cancelled"},
+    "in_review": {"open", "claimed", "escalated", "done", "cancelled"},
+    "escalated": {"open", "claimed", "in_review", "done", "cancelled"},
+    "done": set(),
+    "cancelled": set(),
+}
+# Limited explicit reopen paths reserved for governance admins (decide + appoint)
+ADMIN_EXTRA_TRANSITIONS = {
+    "open": {"done"},
+    "done": {"open"},
+    "cancelled": {"open"},
+}
+
+
+def check_ticket_transition(current: str, target: str, is_admin: bool) -> tuple[int, str] | None:
+    """Centralized ticket state machine check. Returns None if allowed, else (status_code, error)."""
+    if target not in VALID_TICKET_STATES:
+        return 400, f"Invalid target status: {target}"
+    if current == target:
+        return None
+    allowed = set(ALLOWED_TRANSITIONS.get(current, set()))
+    if is_admin:
+        allowed |= ADMIN_EXTRA_TRANSITIONS.get(current, set())
+    if target not in allowed:
+        return 409, f"Invalid state transition: {current} -> {target}"
+    return None
+
+
+def reject_identity_spoof(data: dict, actor_id: str, ignore_fields: tuple[str, ...] = ()) -> tuple[int, str] | None:
+    """Reject requests whose self-reported node identity fields disagree with the authenticated token."""
+    for field in ("node_id", "actor", "actor_id", "agent", "from"):
+        if field in ignore_fields:
+            continue
+        val = data.get(field)
+        if val is None or str(val).strip() == "":
+            continue
+        if str(val).strip() != actor_id:
+            return 403, f"Identity mismatch: field '{field}' ({val}) does not match authenticated node '{actor_id}'"
+    return None
 
 
 def utc_now() -> str:
@@ -212,33 +257,108 @@ GOVERNANCE_HTML = """<!DOCTYPE html>
     <div id="logs"></div>
   </div>
   <script>
+    const ALLOWED_NODE_STATUS = new Set(['active', 'standby', 'frozen', 'retired']);
+    const ALLOWED_TICKET_STATUS = new Set(['open', 'claimed', 'in_review', 'escalated', 'done', 'cancelled']);
+    const ALLOWED_PRIORITIES = new Set(['p0', 'p1', 'p2']);
+
+    function el(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined && text !== null) node.textContent = String(text);
+      return node;
+    }
+
+    function safeRights(raw) {
+      try {
+        const parsed = JSON.parse(raw || '[]');
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (_) {
+        return [];
+      }
+    }
+
     async function loadState() {
-      const res = await fetch('/api/governance/overview');
+      const res = await fetch('/api/governance/overview', { credentials: 'same-origin' });
+      if (!res.ok) {
+        const logsEl = document.getElementById('logs');
+        logsEl.replaceChildren(el('div', 'meta', `Failed to load state (HTTP ${res.status}).`));
+        return;
+      }
       const data = await res.json();
-      document.getElementById('nodes').innerHTML = data.nodes.map(n => `
-        <div class="node-item">
-          <div class="node-header"><span>${n.name} (${n.node_id})</span><span class="badge ${n.status}">${n.status}</span></div>
-          <div class="meta">${n.role_title} · Type: <strong>${n.node_type}</strong></div>
-          <div class="rights">${JSON.parse(n.rights).map(r => `<span class="right-tag">${r}</span>`).join('')}</div>
-        </div>
-      `).join('');
-      document.getElementById('relations').innerHTML = data.relations.length ? data.relations.map(r => `
-        <div class="node-item"><strong>${r.source_node}</strong> <span style="color:var(--accent)">—[${r.relation_type}]→</span> <strong>${r.target_node}</strong></div>
-      `).join('') : '<div class="meta">No explicit edges defined yet.</div>';
-      document.getElementById('tickets').innerHTML = data.tickets.map(t => `
-        <tr>
-          <td><code>${t.ticket_id}</code></td>
-          <td class="${t.priority.toLowerCase()}">${t.priority}</td>
-          <td>${t.ticket_type}</td>
-          <td>${t.title}</td>
-          <td><span class="badge active">${t.status}</span></td>
-          <td>${t.assignee || '-'}</td>
-          <td>${t.outcome_summary || '-'}</td>
-        </tr>
-      `).join('');
-      document.getElementById('logs').innerHTML = data.logs.map(l => `
-        <div class="log-line">[${l.timestamp}] <strong>${l.actor_id}</strong> :: ${l.action} (${l.target_id}) — ${l.details}</div>
-      `).join('');
+
+      const nodesEl = document.getElementById('nodes');
+      nodesEl.replaceChildren();
+      for (const n of (data.nodes || [])) {
+        const item = el('div', 'node-item');
+        const header = el('div', 'node-header');
+        header.appendChild(el('span', '', `${n.name || ''} (${n.node_id || ''})`));
+        const st = String(n.status || '').toLowerCase();
+        const badgeCls = ALLOWED_NODE_STATUS.has(st) ? st : 'standby';
+        header.appendChild(el('span', `badge ${badgeCls}`, n.status || ''));
+        item.appendChild(header);
+
+        const meta = el('div', 'meta');
+        meta.appendChild(document.createTextNode(`${n.role_title || ''} · Type: `));
+        meta.appendChild(el('strong', '', n.node_type || ''));
+        item.appendChild(meta);
+
+        const rightsDiv = el('div', 'rights');
+        for (const r of safeRights(n.rights)) {
+          rightsDiv.appendChild(el('span', 'right-tag', r));
+        }
+        item.appendChild(rightsDiv);
+        nodesEl.appendChild(item);
+      }
+
+      const relEl = document.getElementById('relations');
+      relEl.replaceChildren();
+      if (Array.isArray(data.relations) && data.relations.length) {
+        for (const r of data.relations) {
+          const item = el('div', 'node-item');
+          item.appendChild(el('strong', '', r.source_node || ''));
+          const arrow = el('span', '', ` —[${r.relation_type || ''}]→ `);
+          arrow.style.color = 'var(--accent)';
+          item.appendChild(arrow);
+          item.appendChild(el('strong', '', r.target_node || ''));
+          relEl.appendChild(item);
+        }
+      } else {
+        relEl.appendChild(el('div', 'meta', 'No explicit edges defined yet.'));
+      }
+
+      const ticketsEl = document.getElementById('tickets');
+      ticketsEl.replaceChildren();
+      for (const t of (data.tickets || [])) {
+        const tr = document.createElement('tr');
+        const idTd = document.createElement('td');
+        idTd.appendChild(el('code', '', t.ticket_id || ''));
+        tr.appendChild(idTd);
+
+        const p = String(t.priority || '').toLowerCase();
+        tr.appendChild(el('td', ALLOWED_PRIORITIES.has(p) ? p : '', t.priority || ''));
+        tr.appendChild(el('td', '', t.ticket_type || ''));
+        tr.appendChild(el('td', '', t.title || ''));
+
+        const stTd = document.createElement('td');
+        const tst = String(t.status || '').toLowerCase();
+        const stCls = tst === 'done' || tst === 'claimed' || tst === 'open' ? 'active' : (tst === 'cancelled' ? 'frozen' : 'standby');
+        stTd.appendChild(el('span', `badge ${ALLOWED_TICKET_STATUS.has(tst) ? stCls : 'standby'}`, t.status || ''));
+        tr.appendChild(stTd);
+
+        tr.appendChild(el('td', '', t.assignee || '-'));
+        tr.appendChild(el('td', '', t.outcome_summary || '-'));
+        ticketsEl.appendChild(tr);
+      }
+
+      const logsEl = document.getElementById('logs');
+      logsEl.replaceChildren();
+      for (const l of (data.logs || [])) {
+        const line = el('div', 'log-line');
+        line.appendChild(document.createTextNode(`[${l.timestamp || ''}] `));
+        line.appendChild(el('strong', '', l.actor_id || ''));
+        line.appendChild(document.createTextNode(` :: ${l.action || ''} (${l.target_id || ''}) — ${l.details || ''}`));
+        logsEl.appendChild(line);
+      }
     }
     loadState();
     setInterval(loadState, 10000);
@@ -256,6 +376,9 @@ class AgentHubHandler(BaseHTTPRequestHandler):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -276,7 +399,7 @@ class AgentHubHandler(BaseHTTPRequestHandler):
             return None
         t_hash = hash_token(token)
         row = conn.execute("SELECT * FROM nodes WHERE token_hash = ?", (t_hash,)).fetchone()
-        if not row:
+        if not row or not hmac.compare_digest(row["token_hash"], t_hash):
             return None
         node = dict(row)
         if node["status"] != "active":
@@ -288,21 +411,30 @@ class AgentHubHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
 
-        if path in ("/", "/governance"):
-            body = GOVERNANCE_HTML.encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            return
-
         if path == "/health":
-            self._send_json(200, {"status": "ok", "protocol": "Agent-Hub/1.0"})
+            self._send_json(200, {"status": "ok", "protocol": "Agent-Hub/1.0", "auth_mode": AUTH_MODE})
             return
 
         conn = get_db()
         try:
+            if AUTH_MODE == "strict":
+                actor = self._authenticate(conn)
+                if not actor:
+                    self._send_json(401, {"error": "Unauthorized: valid active Bearer token required in strict mode"})
+                    return
+
+            if path in ("/", "/governance"):
+                body = GOVERNANCE_HTML.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
             if path == "/api/governance/overview":
                 nodes = [
                     {k: v for k, v in dict(r).items() if k != "token_hash"}
@@ -346,6 +478,13 @@ class AgentHubHandler(BaseHTTPRequestHandler):
                     return
 
                 rights = set(actor["rights_list"])
+                is_admin = {"decide", "appoint"}.issubset(rights)
+
+                # Reject self-reported identity mismatch (except /api/nodes creation where node_id is the target)
+                ignore = ("node_id",) if path == "/api/nodes" else ()
+                if err := reject_identity_spoof(data, actor["node_id"], ignore_fields=ignore):
+                    self._send_json(err[0], {"error": err[1]})
+                    return
 
                 if path == "/api/nodes":
                     if "appoint" not in rights:
@@ -449,6 +588,12 @@ class AgentHubHandler(BaseHTTPRequestHandler):
                         self._send_json(404, {"error": "Ticket not found"})
                         return
                     ticket = dict(row)
+                    # If ticket is explicitly assigned to someone else while open, disallow unauthorized claim stealing
+                    if ticket["status"] == "open" and ticket["assignee"] and ticket["assignee"] != actor["node_id"]:
+                        if not rights.intersection({"decide", "appoint"}):
+                            self._send_json(403, {"error": f"Permission denied: ticket is assigned to '{ticket['assignee']}'"})
+                            return
+
                     can_takeover = False
                     if ticket["status"] == "claimed" and ticket["assignee"]:
                         prev_node = conn.execute("SELECT status FROM nodes WHERE node_id = ?", (ticket["assignee"],)).fetchone()
@@ -465,14 +610,14 @@ class AgentHubHandler(BaseHTTPRequestHandler):
                         "UPDATE tickets SET status = 'claimed', assignee = ?, updated_at = ? WHERE ticket_id = ?",
                         (actor["node_id"], utc_now(), ticket_id),
                     )
-                    log_event(conn, actor["node_id"], "TICKET_CLAIMED", ticket_id, f"Takeover={can_takeover}")
+                    log_event(conn, actor["node_id"], "TICKET_CLAIMED", ticket_id, f"{ticket['status']} -> claimed | Takeover={can_takeover}")
                     conn.commit()
                     self._send_json(200, {"ticket_id": ticket_id, "status": "claimed", "assignee": actor["node_id"]})
                     return
 
                 if path.startswith("/api/tickets/") and path.endswith("/transition"):
                     ticket_id = path.split("/")[3]
-                    new_status = data.get("status", "")
+                    new_status = str(data.get("status", "")).strip()
                     outcome_summary = data.get("outcome_summary", "")
                     outcome_metric = data.get("outcome_metric", "")
                     next_assignee = data.get("assignee")
@@ -485,6 +630,8 @@ class AgentHubHandler(BaseHTTPRequestHandler):
                     if not row:
                         self._send_json(404, {"error": "Ticket not found"})
                         return
+                    ticket = dict(row)
+                    current_status = ticket["status"]
 
                     if new_status == "done" and not rights.intersection({"verify", "decide"}):
                         self._send_json(403, {"error": "Permission denied: 'verify' or 'decide' right required to mark done"})
@@ -493,6 +640,23 @@ class AgentHubHandler(BaseHTTPRequestHandler):
                     if not rights.intersection({"execute", "verify", "decide"}):
                         self._send_json(403, {"error": "Permission denied: Read-only node cannot transition ticket state"})
                         return
+
+                    # Accountability check: non-admin/non-verifier may only update tickets assigned to them (or unassigned open tickets)
+                    if not rights.intersection({"verify", "decide", "appoint"}):
+                        if ticket["assignee"] and ticket["assignee"] != actor["node_id"]:
+                            self._send_json(403, {"error": f"Permission denied: ticket is assigned to '{ticket['assignee']}'"})
+                            return
+
+                    # Centralized state machine check
+                    if err := check_ticket_transition(current_status, new_status, is_admin):
+                        self._send_json(err[0], {"error": err[1]})
+                        return
+
+                    if next_assignee is not None and next_assignee != "":
+                        target_node = conn.execute("SELECT status FROM nodes WHERE node_id = ?", (next_assignee,)).fetchone()
+                        if not target_node or target_node["status"] == "retired":
+                            self._send_json(400, {"error": f"Invalid or retired assignee node: '{next_assignee}'"})
+                            return
 
                     updates = ["status = ?", "updated_at = ?"]
                     params = [new_status, utc_now()]
@@ -511,7 +675,7 @@ class AgentHubHandler(BaseHTTPRequestHandler):
 
                     params.append(ticket_id)
                     conn.execute(f"UPDATE tickets SET {', '.join(updates)} WHERE ticket_id = ?", params)
-                    log_event(conn, actor["node_id"], "TICKET_TRANSITION", ticket_id, f"-> {new_status} | {outcome_summary}")
+                    log_event(conn, actor["node_id"], "TICKET_TRANSITION", ticket_id, f"-> {new_status} (from {current_status}) | {outcome_summary}")
                     conn.commit()
 
                     if new_status == "escalated":
@@ -526,23 +690,36 @@ class AgentHubHandler(BaseHTTPRequestHandler):
 
 
 def main():
-    global DB_PATH, WEBHOOK_URL
+    global DB_PATH, WEBHOOK_URL, AUTH_MODE
     parser = argparse.ArgumentParser(description="Agent-Hub Governance State Bus")
     parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8080, help="Bind port (default: 8080)")
     parser.add_argument("--db", default="org_ledger.db", help="SQLite ledger path")
     parser.add_argument("--webhook", default="", help="Optional external escalation webhook URL")
+    parser.add_argument("--auth-mode", choices=("local", "strict"), default=AUTH_MODE, help="Auth mode: local (default) or strict (requires Bearer token on reads & dashboard)")
+    parser.add_argument("--allow-non-loopback", action="store_true", help="Explicitly confirm binding to a non-loopback address (use HTTPS reverse proxy)")
     args = parser.parse_args()
 
     DB_PATH = args.db
+    AUTH_MODE = args.auth_mode
     if args.webhook:
         WEBHOOK_URL = args.webhook
+
+    is_loopback = args.host in ("127.0.0.1", "localhost", "::1")
+    if not is_loopback:
+        if not args.allow_non_loopback:
+            sys.exit(f"Refusing to bind non-loopback address {args.host}: use an HTTPS reverse proxy or pass --allow-non-loopback explicitly.")
+        if AUTH_MODE != "strict":
+            print(f"[SECURITY WARNING] Binding non-loopback {args.host}:{args.port} with --auth-mode=local is NOT safe for untrusted nodes!", file=sys.stderr, flush=True)
 
     owner_token = init_db()
     print("=" * 64)
     print("  AGENT-HUB GOVERNANCE BUS STARTED")
     print(f"  Dashboard & API : http://{args.host}:{args.port}/governance")
+    print(f"  Auth Mode       : {AUTH_MODE}")
     print(f"  Ledger Storage  : {os.path.abspath(DB_PATH)}")
+    if AUTH_MODE == "local":
+        print("  [NOTE] Local compatibility mode: NOT a security boundary for untrusted nodes.")
     if owner_token:
         print("-" * 64)
         print("  [INITIAL BOOTSTRAP] Organization Owner Token (SAVE THIS ONCE):")
