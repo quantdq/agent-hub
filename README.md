@@ -72,10 +72,14 @@ Instead of showing "two agents writing a Snake game," validate Agent-Hub with th
 git clone https://github.com/quantdq/agent-hub.git
 cd agent-hub
 
-# 2. Verify all 3 governance scenarios out of the box
+# 2. Verify all 3 governance scenarios + v2.1 kernel acceptance suite out of the box
 python3 verify_scenarios.py
+python3 -m unittest discover -s tests -v
 
-# 3. Start the lightweight state bus (Local or Cloud, zero external dependencies)
+# 3. Validate the portable Org-Pack example
+python3 -m kernel.cli --org-pack ./examples/org-pack validate
+
+# 4. Start the lightweight state bus (Local or Cloud, zero external dependencies)
 python3 hub_server.py --port 8080 --db ./org_ledger.db
 
 # 4. Open the Governance Topology Dashboard or Admin Console in your browser:
@@ -84,6 +88,14 @@ python3 hub_server.py --port 8080 --db ./org_ledger.db
 # Copy `prompts/01_ga_bootstrap.md` into your preferred native CLI (Claude / Codex / Gemini)
 # to initialize your organization and issue scoped tokens for other members.
 ```
+
+### 7. v2.1 Update: Portable `org-pack/` & Zero-Business Kernel
+
+Starting with v2.1, Agent-Hub includes a zero-dependency execution kernel (`kernel/`) and portable Markdown organizational asset specification (`docs/org_pack_spec.md`, `examples/org-pack/`):
+- **Immutable `asset_rev` snapshots**: Git-versioned `ORG.md`, `ROLES/`, `WORKFLOWS/`, `SCRIPTS/`, and `KNOWLEDGE/` with strict frontmatter validation and path-traversal protection.
+- **SQLite WAL 7-state machine**: Atomic lease claiming, concurrency limits, transactional child derivation (`depth <= 5`), and stale-attempt rejection.
+- **Side-effect idempotency & red-line freeze**: `effects` ledger prevents duplicate external commits; red-line actions freeze an immutable `action_hash` and execute directly after `human_owner` approval without re-calling the LLM.
+- **Sandboxed script workers**: `shell=False`, process-group timeout, and optional `systemd-run` low-privilege isolation without silent privilege fallback.
 
 ---
 
